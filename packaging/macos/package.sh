@@ -44,6 +44,14 @@ codesign --force --deep --sign - "$release_app"
 codesign --verify --deep --strict "$release_app"
 ln -s /Applications "$release_stage/disk/Applications"
 release_dmg="$release_assets/meshcraft-$release_version-macos-${release_target%%-*}.dmg"
-hdiutil create -volname "Meshcraft $release_version" -srcfolder "$release_stage/disk" -format UDZO -ov "$release_dmg"
+# hdiutil intermittently fails with "Resource busy" on hosted runners; retry.
+for attempt in 1 2 3 4 5; do
+  if hdiutil create -volname "Meshcraft $release_version" -srcfolder "$release_stage/disk" -format UDZO -ov "$release_dmg"; then
+    break
+  fi
+  if [ "$attempt" = 5 ]; then echo "hdiutil create failed after $attempt attempts" >&2; exit 1; fi
+  echo "hdiutil create failed (attempt $attempt); retrying" >&2
+  sleep $((attempt * 10))
+done
 hdiutil verify "$release_dmg"
 (cd "$release_assets" && shasum -a 256 "$(basename "$release_dmg")" > "$(basename "$release_dmg").sha256")
