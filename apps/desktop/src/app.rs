@@ -55,7 +55,9 @@ use meshcraft_core::operations::cuts::{
     CutSegment3, CutSourceTriangle, CutTool, cut_selected_faces as cut_selected_face_mesh,
 };
 use meshcraft_core::operations::drawing::{self, LineOwner};
-use meshcraft_core::operations::extrude::{ExtrudeSourceTriangle, extrude_region};
+use meshcraft_core::operations::extrude::{
+    ExtrudeSourceTriangle, ExtrudedRegionMesh, breakout_faces, extrude_region, offset_region,
+};
 use meshcraft_core::operations::objects as modeling_objects;
 use meshcraft_core::operations::primitives as modeling_primitives;
 use meshcraft_core::operations::revolve as modeling_revolve;
@@ -121,7 +123,12 @@ const MAX_RECENT_PROJECTS: usize = 10;
 #[cfg(not(target_arch = "wasm32"))]
 const MAX_PROJECT_BYTES: u64 = 512 * 1024 * 1024;
 
-fn push_pull_feedback_text(displacement: Vec3, units: &ModelSettings) -> String {
+/// The Extrude / Push/Pull / Breakout tool family shares one pick workflow.
+fn is_push_pull_family(tool: &str) -> bool {
+    matches!(tool, "Push/Pull" | "Extrude" | "Breakout")
+}
+
+fn push_pull_feedback_text(tool: &str, displacement: Vec3, units: &ModelSettings) -> String {
     let displacement = displacement * units.unit_size;
     let unit_name = if units.unit_name.trim().is_empty() {
         "units"
@@ -129,7 +136,7 @@ fn push_pull_feedback_text(displacement: Vec3, units: &ModelSettings) -> String 
         units.unit_name.trim()
     };
     format!(
-        "Push/Pull: {:.3} {unit_name} | ΔX {:+.3}, ΔY {:+.3}, ΔZ {:+.3} {unit_name}",
+        "{tool}: {:.3} {unit_name} | ΔX {:+.3}, ΔY {:+.3}, ΔZ {:+.3} {unit_name}",
         displacement.length(),
         displacement.x,
         displacement.y,
@@ -272,6 +279,8 @@ const LEGACY_BUILTIN_TOOLS: &[(&str, &str)] = &[
     ("text", "Text"),
     ("vector_text", "Vector Text"),
     ("push_pull", "Push/Pull"),
+    ("extrude", "Extrude"),
+    ("push_pull_breakout", "Breakout"),
     ("move", "Move"),
     ("rotate", "Rotate"),
     ("rotate_2", "Rotate 2"),
@@ -350,6 +359,8 @@ const LEGACY_TOOLBAR_TOOL_IDS: &[(&str, &[&str])] = &[
             "line_offset",
             "cut_out_3",
             "push_pull",
+            "extrude",
+            "push_pull_breakout",
             "extrude_swipe",
             "extrude_swipe_3d",
             "cut_with_plane",
@@ -1508,6 +1519,8 @@ fn shell_commands() -> &'static CommandRegistry<ShellAction> {
                 "revolve" => ShellAction::SelectToolAlias("Revolve"),
                 "mesh" => ShellAction::SelectToolAlias("Mesh"),
                 "push_pull" => ShellAction::SelectToolAlias("Push/Pull"),
+                "extrude" => ShellAction::SelectToolAlias("Extrude"),
+                "push_pull_breakout" => ShellAction::SelectToolAlias("Breakout"),
                 "rectangle" => ShellAction::SelectToolAlias("Rectangle"),
                 "surface_rectangle" => ShellAction::SelectToolAlias("Surface Rect"),
                 "quad" => ShellAction::SelectToolAlias("Quad"),
@@ -4347,17 +4360,94 @@ impl MeshcraftApp {
         self.push_pull_numeric_input.clear();
     }
 
+    /// Area-weighted mean winding normal of the picked faces, in world space.
+    fn push_pull_normal(&self) -> Option<Vec3> {
+        self.push_pull_faces
+            .iter()
+            .fold(Vec3::ZERO, |sum, (_, face)| {
+                let [a, b, c] = face.vertices;
+                sum + (b - a).cross(c - a)
+            })
+            .try_normalized(1.0e-12)
+    }
+
+    /// Unit direction of the pending operation. Extrude follows the pointer freely; Push/Pull
+    /// and Breakout stay on the face normal and take the side the pointer is on.
+    fn push_pull_direction(&self) -> Option<Vec3> {
+        let reference = self.push_pull_reference?;
+        let raw = self.push_pull_pointer? - reference;
+        if self.active_tool == "Extrude" {
+            return raw.try_normalized(1.0e-12);
+        }
+        let normal = self.push_pull_normal()?;
+        Some(if raw.dot(normal) < 0.0 {
+            -normal
+        } else {
+            normal
+        })
+    }
+
+    /// For Push/Pull and Breakout, the point of the line through the reference parallel to the
+    /// face normal that is closest to the view ray under `position`. A ground-plane hit cannot
+    /// express a vertical push, so this is what turns the cursor into a signed distance.
+    fn push_pull_normal_line_point(&self, rect: egui::Rect, position: egui::Pos2) -> Option<Vec3> {
+        if !matches!(self.active_tool.as_str(), "Push/Pull" | "Breakout") {
+            return None;
+        }
+        let origin = self.push_pull_reference?;
+        let normal = self.push_pull_normal()?;
+        self.viewport
+            .closest_point_on_line_for_screen(rect, position, origin, normal)
+    }
+
     fn push_pull_displacement(&self) -> Option<Vec3> {
         let reference = self.push_pull_reference?;
         let target = self.push_pull_pointer?;
         let mut displacement = target - reference;
+        if self.active_tool != "Extrude" {
+            // Push/Pull and Breakout move strictly along the face normal; the pointer only
+            // supplies the signed distance on the line parallel to it.
+            let normal = self.push_pull_normal()?;
+            displacement = normal * displacement.dot(normal);
+        }
         if self.push_pull_distance_focused
             && let Ok(distance) = self.push_pull_numeric_input.parse::<f64>()
-            && let Some(direction) = displacement.try_normalized(1.0e-12)
+            && let Some(direction) = self.push_pull_direction()
         {
             displacement = direction * distance;
         }
         Some(displacement)
+    }
+
+    /// Builds the mesh the active tool would add for `displacement` (world space).
+    fn push_pull_mesh(&self, displacement: Vec3) -> Result<ExtrudedRegionMesh, String> {
+        let faces = self.push_pull_faces.iter().map(|(_, face)| *face);
+        if self.active_tool == "Extrude" {
+            let source = faces.collect::<Vec<_>>();
+            return extrude_region(&source, displacement, FACE_OUTLINE_MERGE_TOLERANCE)
+                .map_err(str::to_owned);
+        }
+        let normal = self
+            .push_pull_normal()
+            .ok_or_else(|| "the selected faces have no common normal direction".to_owned())?;
+        // Orient every face so its winding normal agrees with the shared direction; positive
+        // distances then move along it on all of them.
+        let source = faces
+            .map(|mut face| {
+                let [a, b, c] = face.vertices;
+                if (b - a).cross(c - a).dot(normal) < 0.0 {
+                    face.vertices.swap(1, 2);
+                }
+                face
+            })
+            .collect::<Vec<_>>();
+        let distance = displacement.dot(normal);
+        let result = if self.active_tool == "Breakout" {
+            breakout_faces(&source, distance, FACE_OUTLINE_MERGE_TOLERANCE)
+        } else {
+            offset_region(&source, distance, FACE_OUTLINE_MERGE_TOLERANCE)
+        };
+        result.map_err(str::to_owned)
     }
 
     fn selected_push_pull_faces(
@@ -4420,19 +4510,26 @@ impl MeshcraftApp {
                 "Push/Pull: pick extrusion point or Ctrl+N for a signed distance.".to_owned();
             return;
         };
-        self.push_pull_pointer = Some(point);
-        if let Err(error) = self.commit_push_pull(point - reference) {
+        // Push/Pull and Breakout prefer the pointer the hover constrained to the normal line.
+        // Scripted picks (MCP, tests) never hover, so the click point is used when the hover
+        // has no distance along the normal yet. `push_pull_displacement` then projects it.
+        let hover_distance = self
+            .push_pull_normal()
+            .zip(self.push_pull_pointer)
+            .map_or(0.0, |(normal, pointer)| {
+                (pointer - reference).dot(normal).abs()
+            });
+        if self.active_tool == "Extrude" || hover_distance <= FACE_OUTLINE_MERGE_TOLERANCE {
+            self.push_pull_pointer = Some(point);
+        }
+        let displacement = self.push_pull_displacement().unwrap_or(point - reference);
+        if let Err(error) = self.commit_push_pull(displacement) {
             self.status = error;
         }
     }
 
     fn commit_push_pull(&mut self, displacement: Vec3) -> Result<(), String> {
-        let source_faces = self
-            .push_pull_faces
-            .iter()
-            .map(|(_, face)| *face)
-            .collect::<Vec<_>>();
-        let mesh = extrude_region(&source_faces, displacement, FACE_OUTLINE_MERGE_TOLERANCE)?;
+        let mesh = self.push_pull_mesh(displacement)?;
         let owner = self
             .push_pull_owner
             .ok_or_else(|| "Push/Pull has no active geometry owner".to_owned())?;
@@ -4474,7 +4571,8 @@ impl MeshcraftApp {
             .collect::<Vec<_>>();
         let edge_count = segments.len();
         let face_count = triangles.len();
-        let inserted = self.commit_document_edit("Push/Pull", |document| match owner {
+        let tool_label = self.active_tool.clone();
+        let inserted = self.commit_document_edit(&tool_label, |document| match owner {
             LineOwner::SceneRoot => {
                 document.reverse_triangle_winding_in_scene_root(&reverse_source_faces)?;
                 document.append_colored_indexed_mesh_to_scene_root(vertices, segments, triangles)
@@ -4507,7 +4605,7 @@ impl MeshcraftApp {
         let unit_name = self.document.model_settings().unit_name.clone();
         self.clear_push_pull_transient();
         self.status = format!(
-            "Push/Pull created {face_count} face(s) and {edge_count} edge(s) at {distance:.2} {unit_name}."
+            "{tool_label} created {face_count} face(s) and {edge_count} edge(s) at {distance:.2} {unit_name}."
         );
         Ok(())
     }
@@ -4520,15 +4618,13 @@ impl MeshcraftApp {
             Ok(distance) if distance.is_finite() => distance,
             _ => return CommandResult::failed("Enter a finite signed Push/Pull distance."),
         };
-        let Some(reference) = self.push_pull_reference else {
+        if self.push_pull_reference.is_none() {
             return CommandResult::failed("Pick a Push/Pull reference point first.");
-        };
-        let Some(pointer) = self.push_pull_pointer else {
+        }
+        if self.push_pull_pointer.is_none() {
             return CommandResult::failed("Move the pointer to set Push/Pull direction first.");
-        };
-        let Some(direction) = (pointer - reference)
-            .try_normalized(GeometryTolerance::default().linear_at(reference.length()))
-        else {
+        }
+        let Some(direction) = self.push_pull_direction() else {
             return CommandResult::failed(
                 "Move the pointer away from the reference to set direction.",
             );
@@ -6340,7 +6436,9 @@ impl MeshcraftApp {
             }
             "Mesh" => "Mesh: pick points to add connecting edges and nearest-point triangles. Enter starts a new mesh chain; Escape exits.".to_owned(),
             "Line Offset" => "Line Offset: select edges, then pick a reference point and target point.".to_owned(),
-            "Push/Pull" => "Push/Pull: select faces, pick a reference point and extrusion point; Ctrl+N accepts a signed distance.".to_owned(),
+            "Push/Pull" => "Push/Pull: select faces, pick a reference point, then move along the face normal and click (or Ctrl+N for a signed distance). Faces with different normals offset along their bisector planes.".to_owned(),
+            "Extrude" => "Extrude: select faces, pick a reference point and a direction/size point; Ctrl+N accepts a signed distance.".to_owned(),
+            "Breakout" => "Breakout: select faces, pick a reference point, then move along the normal and click (or Ctrl+N); every face grows its own prism.".to_owned(),
             "Construction Line" => {
                 "Construction Line: click two points; the tool stays active for another segment."
                     .to_owned()
@@ -6704,7 +6802,7 @@ impl MeshcraftApp {
                 self.status = "Hotspot placement canceled.".to_owned();
             }
             ShellAction::FocusToolDistance => {
-                if self.active_tool == "Push/Pull" {
+                if is_push_pull_family(&self.active_tool) {
                     if self.push_pull_reference.is_none() {
                         self.status = "Pick the Push/Pull reference point before entering a value."
                             .to_owned();
@@ -6753,7 +6851,7 @@ impl MeshcraftApp {
                 if self.transform_tool_state.active().is_some() {
                     return self.finish_transform_input();
                 }
-                if self.active_tool == "Push/Pull" && self.push_pull_distance_focused {
+                if is_push_pull_family(&self.active_tool) && self.push_pull_distance_focused {
                     return self.finish_push_pull_distance();
                 }
                 if self.revolve_tool_state.active() {
@@ -6826,7 +6924,7 @@ impl MeshcraftApp {
                         "Removed the last Revolve input character or axis point.".to_owned();
                     return CommandResult::completed();
                 }
-                if self.active_tool == "Push/Pull" && self.push_pull_distance_focused {
+                if is_push_pull_family(&self.active_tool) && self.push_pull_distance_focused {
                     if self.push_pull_numeric_input.pop().is_none() {
                         return CommandResult::failed(
                             "there is no Push/Pull numeric input to undo",
@@ -8063,16 +8161,18 @@ impl MeshcraftApp {
         {
             return CommandState::disabled("select edges before starting Line Offset");
         }
-        if id == "tool.builtin.push_pull"
-            && !self
-                .selection
-                .selected()
-                .iter()
-                .any(|target| matches!(target.entity, SelectedEntity::Triangle(_)))
+        if matches!(
+            id,
+            "tool.builtin.push_pull" | "tool.builtin.extrude" | "tool.builtin.push_pull_breakout"
+        ) && !self
+            .selection
+            .selected()
+            .iter()
+            .any(|target| matches!(target.entity, SelectedEntity::Triangle(_)))
         {
             return CommandState::disabled("select one or more faces before starting Push/Pull");
         }
-        let push_pull_input_ready = self.active_tool == "Push/Pull"
+        let push_pull_input_ready = is_push_pull_family(&self.active_tool)
             && self.push_pull_reference.is_some()
             && self.push_pull_distance_focused
             && !self.push_pull_numeric_input.is_empty();
@@ -8109,7 +8209,7 @@ impl MeshcraftApp {
             && !line_distance_ready
             && !transform_input_ready
             && !revolve_input_ready
-            && !(self.active_tool == "Push/Pull" && self.push_pull_reference.is_some())
+            && !(is_push_pull_family(&self.active_tool) && self.push_pull_reference.is_some())
         {
             return CommandState::disabled(
                 "place a line, transform, or Push/Pull reference point before entering a value",
@@ -9482,7 +9582,7 @@ impl MeshcraftApp {
             return;
         }
 
-        if self.active_tool == "Push/Pull" {
+        if is_push_pull_family(&self.active_tool) {
             let Some(point) = construction_point else {
                 self.status = "Push/Pull needs a point in the active construction view.".to_owned();
                 return;
@@ -10159,9 +10259,12 @@ impl MeshcraftApp {
         if self.active_tool == "Planar Section" {
             return snap.map(|s| self.section_preview(s.point));
         }
-        let raw_point = snap
-            .map(|s| s.point)
-            .or_else(|| pointer.and_then(|p| self.viewport.screen_to_construction_plane(rect, p)));
+        let raw_point = snap.map(|s| s.point).or_else(|| {
+            pointer.and_then(|p| {
+                self.push_pull_normal_line_point(rect, p)
+                    .or_else(|| self.viewport.screen_to_construction_plane(rect, p))
+            })
+        });
         let snap = raw_point.map(|raw| {
             let point = self.numeric_preview_point(raw);
             if self.push_pull_reference.is_some() {
@@ -10650,13 +10753,7 @@ impl MeshcraftApp {
         if let (Some(reference), Some(displacement)) =
             (self.push_pull_reference, self.push_pull_displacement())
         {
-            let selected = self
-                .push_pull_faces
-                .iter()
-                .map(|(_, face)| *face)
-                .collect::<Vec<_>>();
-            if let Ok(mesh) = extrude_region(&selected, displacement, FACE_OUTLINE_MERGE_TOLERANCE)
-            {
+            if let Ok(mesh) = self.push_pull_mesh(displacement) {
                 let triangles = mesh
                     .triangles
                     .iter()
@@ -10680,7 +10777,7 @@ impl MeshcraftApp {
                 end: reference + displacement,
             });
         }
-        if self.active_tool == "Push/Pull" {
+        if is_push_pull_family(&self.active_tool) {
             return point_preview(self);
         }
         match self.active_tool.as_str() {
@@ -10883,7 +10980,7 @@ impl MeshcraftApp {
                 .preview(Some(point))
                 .segment
                 .map(|[start, end]| end - start),
-            "Push/Pull" => self.push_pull_displacement(),
+            "Push/Pull" | "Extrude" | "Breakout" => self.push_pull_displacement(),
             _ => reference.map(|reference| point - reference),
         };
         let text = displacement.map_or_else(
@@ -10970,7 +11067,7 @@ impl MeshcraftApp {
                 self.primitive_tool_state.picks().last().copied()
             }
             "Line Offset" => self.line_offset_tool_state.reference(),
-            "Push/Pull" => self.push_pull_reference,
+            "Push/Pull" | "Extrude" | "Breakout" => self.push_pull_reference,
             "Move" | "Rotate" | "Rotate 2" | "Scale" | "Squash" | "Stretch" | "Stretch Scale"
             | "Rotate Stretch" => self.transform_tool_state.points().last().copied(),
             "Cuboid" => self.cuboid_first,
@@ -11506,11 +11603,14 @@ impl MeshcraftApp {
             });
             self.line_offset_tool_state.set_pointer(point);
         }
-        if self.active_tool == "Push/Pull" && self.push_pull_reference.is_some() {
+        if is_push_pull_family(&self.active_tool) && self.push_pull_reference.is_some() {
             self.push_pull_pointer = pointer.and_then(|position| {
                 snap.map(|snap| snap.point).or_else(|| {
-                    self.viewport
-                        .screen_to_construction_plane(predicted_rect, position)
+                    self.push_pull_normal_line_point(predicted_rect, position)
+                        .or_else(|| {
+                            self.viewport
+                                .screen_to_construction_plane(predicted_rect, position)
+                        })
                 })
             });
         }
@@ -11637,11 +11737,15 @@ impl MeshcraftApp {
                     });
                 });
         }
-        if self.active_tool == "Push/Pull"
+        if is_push_pull_family(&self.active_tool)
             && let Some(displacement) = self.push_pull_displacement()
         {
             let position = input.rect.left_top() + egui::vec2(18.0, 82.0);
-            let feedback = push_pull_feedback_text(displacement, self.document.model_settings());
+            let feedback = push_pull_feedback_text(
+                &self.active_tool,
+                displacement,
+                self.document.model_settings(),
+            );
             let numeric_hint = self.push_pull_distance_focused.then(|| {
                 if self.push_pull_numeric_input.is_empty() {
                     "Signed distance: type a value".to_owned()
@@ -14525,7 +14629,7 @@ mod tests {
             "the pinned legacy catalog must remain available"
         );
         assert_eq!(
-            74,
+            76,
             entries
                 .iter()
                 .filter(|command| command.descriptor.id.as_str().starts_with("tool.builtin."))
@@ -16617,6 +16721,7 @@ mod tests {
         assert_eq!(
             "Push/Pull: 3.742 meter | ΔX -1.000, ΔY +2.000, ΔZ +3.000 meter",
             push_pull_feedback_text(
+                "Push/Pull",
                 Vec3::new(-1.0, 2.0, 3.0),
                 &ModelSettings {
                     unit_name: "meter".into(),
@@ -16737,6 +16842,95 @@ mod tests {
         assert_eq!("Push/Pull", app.active_tool);
     }
 
+    fn square_face_app() -> (MeshcraftApp, Rect) {
+        let mut app = test_app();
+        let (_, face_ids) = app
+            .document
+            .append_planar_mesh_to_scene_root(
+                vec![Vec3::ZERO, Vec3::X, Vec3::X + Vec3::Z, Vec3::Z],
+                vec![[0, 1], [1, 2], [2, 3], [3, 0]],
+                vec![[0, 1, 2], [0, 2, 3]],
+            )
+            .unwrap();
+        app.selection.apply(
+            face_ids.iter().copied().map(|face| SelectionTarget {
+                occurrence: OccurrenceRef::scene_root(),
+                entity: SelectedEntity::Triangle(face),
+            }),
+            SelectionMode::Replace,
+        );
+        (
+            app,
+            Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0)),
+        )
+    }
+
+    #[test]
+    fn push_pull_follows_the_face_normal_while_extrude_follows_the_pointer() {
+        for (command, tool, expected_top_y) in [
+            ("tool.builtin.push_pull", "Push/Pull", 2.0),
+            ("tool.builtin.extrude", "Extrude", 2.0),
+        ] {
+            let (mut app, rect) = square_face_app();
+            assert!(app.query_command_state(command).enabled);
+            app.run_command(command);
+            assert_eq!(tool, app.active_tool);
+            // The target is off the normal line: x = 0.7 must be ignored by Push/Pull and
+            // honored by Extrude (which then slants the top).
+            app.handle_viewport_click_at_point(rect, Pos2::ZERO, None, Some(Vec3::ZERO));
+            app.push_pull_pointer = Some(Vec3::new(0.7, 2.0, 0.0));
+            app.handle_viewport_click_at_point(
+                rect,
+                Pos2::ZERO,
+                None,
+                Some(Vec3::new(0.7, 2.0, 0.0)),
+            );
+            let geometry = app
+                .document
+                .effective_geometry(&OccurrenceRef::scene_root())
+                .unwrap();
+            let tops = geometry
+                .vertices
+                .values()
+                .filter(|vertex| (vertex.position.y - expected_top_y).abs() < 1.0e-9)
+                .count();
+            assert!(tops >= 4, "{tool} should add four vertices at y = 2");
+            let slanted = geometry
+                .vertices
+                .values()
+                .any(|vertex| (vertex.position.x - 0.7).abs() < 1.0e-9);
+            assert_eq!(tool == "Extrude", slanted, "{tool}");
+        }
+    }
+
+    #[test]
+    fn push_pull_numeric_distance_runs_along_the_normal_on_the_pointer_side() {
+        let (mut app, rect) = square_face_app();
+        app.run_command("tool.builtin.push_pull");
+        app.handle_viewport_click_at_point(rect, Pos2::ZERO, None, Some(Vec3::ZERO));
+        app.push_pull_pointer = Some(Vec3::new(0.3, 1.0, 0.2));
+        app.push_pull_distance_focused = true;
+        app.push_pull_numeric_input = "3".to_owned();
+        let displacement = app.push_pull_displacement().unwrap();
+        assert!((displacement - Vec3::Y * 3.0).length() < 1.0e-9);
+        app.push_pull_pointer = Some(Vec3::new(0.3, -1.0, 0.2));
+        let displacement = app.push_pull_displacement().unwrap();
+        assert!((displacement + Vec3::Y * 3.0).length() < 1.0e-9);
+    }
+
+    #[test]
+    fn breakout_grows_one_prism_per_selected_face() {
+        let (mut app, rect) = square_face_app();
+        app.run_command("tool.builtin.push_pull_breakout");
+        assert_eq!("Breakout", app.active_tool);
+        app.handle_viewport_click_at_point(rect, Pos2::ZERO, None, Some(Vec3::ZERO));
+        app.push_pull_pointer = Some(Vec3::Y * 2.0);
+        app.handle_viewport_click_at_point(rect, Pos2::ZERO, None, Some(Vec3::Y * 2.0));
+        // Two triangles, each with a top and six side faces.
+        assert_eq!(14, app.selection.summary().faces);
+        assert!(app.status.contains("Breakout created"), "{}", app.status);
+    }
+
     #[test]
     fn push_pull_in_an_entered_instance_edits_its_definition_and_is_undoable() {
         let mut app = test_app();
@@ -16772,7 +16966,7 @@ mod tests {
             .unwrap()
             .geometry
             .clone();
-        app.run_command("tool.builtin.push_pull");
+        app.run_command("tool.builtin.extrude");
         let reference = Vec3::new(11.0, 1.0, 1.0);
         let target = reference + Vec3::Y;
         let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0));
@@ -16860,7 +17054,9 @@ mod tests {
         let displacement = Vec3::new(0.5, 0., 0.);
         assert!(vector_feedback_text("Line", displacement, &settings).contains("15.000 cm"));
         assert!(point_feedback_text("Point", displacement, &settings).contains("X 15.000"));
-        assert!(push_pull_feedback_text(displacement, &settings).contains("15.000 cm"));
+        assert!(
+            push_pull_feedback_text("Push/Pull", displacement, &settings).contains("15.000 cm")
+        );
         let primitive = primitive_feedback_text(
             PrimitiveKind::Cone,
             &[Vec3::ZERO, Vec3::X * 0.5],

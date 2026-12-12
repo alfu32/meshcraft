@@ -1951,6 +1951,21 @@ impl Viewport {
         }
     }
 
+    /// Point on the infinite line (`origin`, unit `direction`) closest to the view ray under
+    /// `position`. Lets a tool read a signed distance along a fixed direction, such as a face
+    /// normal, regardless of the construction plane.
+    pub fn closest_point_on_line_for_screen(
+        &self,
+        rect: Rect,
+        position: Pos2,
+        origin: Vec3,
+        direction: Vec3,
+    ) -> Option<Vec3> {
+        let (ray_origin, ray_direction) = self.ray_for_screen(rect, position)?;
+        closest_point_on_ray_line(ray_origin, ray_direction, origin, direction)
+            .map(|(point, _)| point)
+    }
+
     fn ray_for_screen(&self, rect: Rect, position: Pos2) -> Option<(Vec3, Vec3)> {
         if let Some(view) = self.orthographic {
             let point_on_view_plane = self.screen_to_construction_plane(rect, position)?;

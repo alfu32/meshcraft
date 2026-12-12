@@ -124,6 +124,8 @@ pub(crate) const SECTIONS: &[Section] = &[
             ("tool.builtin.face_outline", "Face Outline"),
             ("geometry.fill_loops", "Fill Loops"),
             ("tool.builtin.push_pull", "Push/Pull"),
+            ("tool.builtin.extrude", "Extrude"),
+            ("tool.builtin.push_pull_breakout", "Breakout"),
             ("tool.builtin.extrude_swipe", "Sweep"),
             ("tool.builtin.extrude_swipe_3d", "Sweep 3D"),
             ("tool.builtin.revolve", "Revolve"),

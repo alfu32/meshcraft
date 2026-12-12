@@ -125,6 +125,8 @@ Materials,Save,render.save,render.save,host_request,deferred,deferred,Materials 
 Materials,Shader Programs,view.panel.programs.toggle,view.panel.programs.toggle,session_mutation,desktop,registered,Materials > Shader Programs,,,,,
 Materials,Shader Settings,view.panel.shaders.toggle,view.panel.shaders.toggle,session_mutation,desktop,registered,Materials > Rendering,,,View,,
 Materials,Stop,render.stop,render.stop,host_request,deferred,deferred,Materials > Rendering,,,Rendering,,
+Meshing,Breakout,tool.builtin.push_pull_breakout,tool.builtin.push_pull_breakout,tool_activation,desktop,registered,Meshing > Construct,,,Entity Construction,,
+Meshing,Extrude,tool.builtin.extrude,tool.builtin.extrude,tool_activation,desktop,registered,Meshing > Construct,,,Entity Construction,,
 Meshing,Face Outline,tool.builtin.face_outline,tool.builtin.face_outline,document_mutation,core,registered,Meshing > Construct,,,Point Construction,,
 Meshing,Fill Loops,geometry.fill_loops,geometry.fill_loops,document_mutation,core,registered,Meshing > Construct,,,Modification 2,,
 Meshing,Mesh Two Lines,tool.builtin.ribbon_3d,tool.builtin.ribbon_3d,tool_activation,desktop,registered,Meshing > Construct,,,Point Construction,,

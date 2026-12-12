@@ -105,6 +105,8 @@ Source: `K/tools/MultipleCopyTools.kt` (2,773 lines; inspect only the named clas
 
 **Observed.** `PUSH_PULL`. Extrudes picked/selected face regions with shared boundary side generation and top faces, using signed displacement along appropriate normals. History includes fixes for non-coplanar selected sets; do not assume only one isolated triangle can be extruded. Preserve colors and selection/result semantics. Concave regions and holes must not cap over an intended opening.
 
+**Extension (#32, 0.62.0).** The original free-direction behavior is the separate Extrude tool. Push/Pull is constrained to the face normal (distance only) and offsets non-coplanar selections along bisector planes; Breakout extrudes every triangle on its own normal. See the [feature backlog](../feature-backlog.md#32--extrusion-vs-pushpull-combined-vs-broken-final-surface).
+
 Test a rectangle prism, multi-triangle coplanar patch without internal duplicate walls, selected non-coplanar faces, reversed normal/negative distance, zero distance, undo/cancel. Manifoldness is a test for valid closed inputs, not a promise for arbitrary open/invalid meshes.
 
 Source: `K/tools/PushPullTool.kt`; relevant scene/face-store helpers. Acceptance: C13, C19.

@@ -56,17 +56,153 @@ pub fn extrude_region(
     displacement: Vec3,
     merge_tolerance: f64,
 ) -> Result<ExtrudedRegionMesh, &'static str> {
-    if selected.is_empty() {
-        return Err("Push/Pull requires selected faces.");
-    }
     if !displacement.is_finite() {
         return Err("Push/Pull displacement must be finite.");
+    }
+    if displacement.length() <= merge_tolerance {
+        return Err("Push/Pull distance is too small.");
+    }
+    build_region(
+        selected,
+        merge_tolerance,
+        |_| displacement,
+        |normal| normal.dot(displacement) < 0.0,
+    )
+}
+
+/// Longest allowed miter, as a multiple of the offset distance. Very sharp creases would
+/// otherwise throw the offset vertex arbitrarily far away.
+const MAX_MITER: f64 = 4.0;
+
+/// Offsets a selected face region by `distance` measured perpendicular to its faces.
+///
+/// Positive distances move along each face's winding normal. Coplanar regions behave exactly
+/// like [`extrude_region`] along that normal. Where faces with different normals meet, the new
+/// top vertex lies on the bisector (miter) of the offset planes, so the reshaped top surface
+/// stays connected and every top face is parallel to its source face.
+pub fn offset_region(
+    selected: &[ExtrudeSourceTriangle],
+    distance: f64,
+    merge_tolerance: f64,
+) -> Result<ExtrudedRegionMesh, &'static str> {
+    if !distance.is_finite() {
+        return Err("Push/Pull distance must be finite.");
+    }
+    if distance.abs() <= merge_tolerance {
+        return Err("Push/Pull distance is too small.");
     }
     if !merge_tolerance.is_finite() || merge_tolerance <= 0.0 {
         return Err("Push/Pull tolerance must be positive and finite.");
     }
-    if displacement.length() <= merge_tolerance {
-        return Err("Push/Pull distance is too small.");
+    let mut incident = BTreeMap::<PointKey, Vec<Vec3>>::new();
+    for face in selected {
+        let normal = (face.vertices[1] - face.vertices[0])
+            .cross(face.vertices[2] - face.vertices[0])
+            .try_normalized(0.0)
+            .ok_or("Push/Pull selection contains a degenerate face.")?;
+        for point in face.vertices {
+            let normals = incident
+                .entry(point_key(point, merge_tolerance)?)
+                .or_default();
+            if !normals.iter().any(|known| known.dot(normal) > 1.0 - 1.0e-9) {
+                normals.push(normal);
+            }
+        }
+    }
+    let miters = incident
+        .into_iter()
+        .map(|(key, normals)| (key, miter_vector(&normals)))
+        .collect::<BTreeMap<_, _>>();
+    build_region(
+        selected,
+        merge_tolerance,
+        |key| miters[&key] * distance,
+        |_| distance < 0.0,
+    )
+}
+
+/// Extrudes every selected triangle on its own along its own normal, producing one closed
+/// prism per face (a "breakout"). Neighbouring prisms keep their own side walls, like the
+/// teeth of a cog wheel.
+pub fn breakout_faces(
+    selected: &[ExtrudeSourceTriangle],
+    distance: f64,
+    merge_tolerance: f64,
+) -> Result<ExtrudedRegionMesh, &'static str> {
+    if selected.is_empty() {
+        return Err("Push/Pull requires selected faces.");
+    }
+    let mut result = ExtrudedRegionMesh::default();
+    for face in selected {
+        let normal = (face.vertices[1] - face.vertices[0])
+            .cross(face.vertices[2] - face.vertices[0])
+            .try_normalized(0.0)
+            .ok_or("Push/Pull selection contains a degenerate face.")?;
+        let part = extrude_region(&[*face], normal * distance, merge_tolerance)?;
+        let base = result.vertices.len();
+        result.vertices.extend(part.vertices);
+        result
+            .segments
+            .extend(part.segments.into_iter().map(|segment| ExtrudedSegment {
+                endpoints: segment.endpoints.map(|index| index + base),
+                color: segment.color,
+            }));
+        result
+            .triangles
+            .extend(part.triangles.into_iter().map(|triangle| ExtrudedTriangle {
+                vertices: triangle.vertices.map(|index| index + base),
+                color: triangle.color,
+            }));
+        result.boundary_edges += part.boundary_edges;
+    }
+    Ok(result)
+}
+
+/// Vector `m` with `n_i . m = 1` for every distinct incident normal, shortest in norm, so
+/// that `p + d*m` lies on every offset plane. Falls back to the mean normal when the normals
+/// are dependent or the miter would exceed [`MAX_MITER`].
+fn miter_vector(normals: &[Vec3]) -> Vec3 {
+    let mean = normals
+        .iter()
+        .fold(Vec3::ZERO, |sum, normal| sum + *normal)
+        .try_normalized(1.0e-12)
+        .unwrap_or(normals[0]);
+    let miter = match normals {
+        [only] => Some(*only),
+        [a, b] => {
+            let gram = a.dot(*b);
+            let denominator = 1.0 - gram * gram;
+            (denominator > 1.0e-9).then(|| (*a + *b) * ((1.0) / (1.0 + gram)))
+        }
+        [a, b, c, ..] => solve_three(*a, *b, *c),
+        [] => None,
+    };
+    let vector = miter.unwrap_or(mean);
+    let length = vector.length();
+    if length > MAX_MITER {
+        vector * (MAX_MITER / length)
+    } else {
+        vector
+    }
+}
+
+/// Solves `n_i . m = 1` for three normals; `None` when they are (nearly) coplanar.
+fn solve_three(a: Vec3, b: Vec3, c: Vec3) -> Option<Vec3> {
+    let determinant = a.dot(b.cross(c));
+    (determinant.abs() > 1.0e-9).then(|| (b.cross(c) + c.cross(a) + a.cross(b)) / determinant)
+}
+
+fn build_region(
+    selected: &[ExtrudeSourceTriangle],
+    merge_tolerance: f64,
+    top_displacement: impl Fn(PointKey) -> Vec3,
+    reverse_for_normal: impl Fn(Vec3) -> bool,
+) -> Result<ExtrudedRegionMesh, &'static str> {
+    if selected.is_empty() {
+        return Err("Push/Pull requires selected faces.");
+    }
+    if !merge_tolerance.is_finite() || merge_tolerance <= 0.0 {
+        return Err("Push/Pull tolerance must be positive and finite.");
     }
 
     let mut points = BTreeMap::<PointKey, Vec3>::new();
@@ -114,7 +250,7 @@ pub fn extrude_region(
                 return Err("Push/Pull selection contains a non-manifold edge.");
             }
         }
-        keyed_faces.push((keys, face.color, normal.dot(displacement) < 0.0));
+        keyed_faces.push((keys, face.color, reverse_for_normal(normal)));
     }
 
     let mut mesh = ExtrudedRegionMesh::default();
@@ -126,7 +262,12 @@ pub fn extrude_region(
         if let Some(index) = indexed_points.get(&(is_top, key)) {
             return *index;
         }
-        let point = points[&key] + if is_top { displacement } else { Vec3::ZERO };
+        let point = points[&key]
+            + if is_top {
+                top_displacement(key)
+            } else {
+                Vec3::ZERO
+            };
         let index = mesh.vertices.len();
         mesh.vertices.push(point);
         indexed_points.insert((is_top, key), index);
@@ -168,7 +309,7 @@ pub fn extrude_region(
                 });
             }
         }
-        let reverse = edge.normal.dot(displacement) < 0.0;
+        let reverse = reverse_for_normal(edge.normal);
         let sides = if reverse {
             [[base_a, top_b, base_b], [base_a, top_a, top_b]]
         } else {
@@ -204,7 +345,7 @@ fn point_key(point: Vec3, tolerance: f64) -> Result<PointKey, &'static str> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ExtrudeSourceTriangle, extrude_region};
+    use super::{ExtrudeSourceTriangle, breakout_faces, extrude_region, offset_region};
     use crate::document::Rgba8;
     use crate::geometry::Vec3;
     use std::collections::BTreeMap;
@@ -381,6 +522,73 @@ mod tests {
         assert_eq!(
             Err("Push/Pull selection contains a non-manifold edge."),
             extrude_region(&non_manifold, Vec3::Y, TOLERANCE)
+        );
+    }
+
+    #[test]
+    fn offset_of_a_coplanar_patch_matches_a_normal_extrusion() {
+        let source = square(Rgba8::WHITE);
+        let normal = {
+            let [a, b, c] = source[0].vertices;
+            (b - a).cross(c - a).try_normalized(0.0).unwrap()
+        };
+        let offset = offset_region(&source, 2.0, TOLERANCE).unwrap();
+        let extruded = extrude_region(&source, normal * 2.0, TOLERANCE).unwrap();
+        assert_eq!(extruded, offset);
+        let reversed = offset_region(&source, -2.0, TOLERANCE).unwrap();
+        let extruded = extrude_region(&source, normal * -2.0, TOLERANCE).unwrap();
+        assert_eq!(extruded, reversed);
+    }
+
+    #[test]
+    fn offset_reshapes_the_top_along_bisector_planes_at_a_crease() {
+        // A tent: two 45 degree slopes meeting in a ridge along Z at (1, 1). Windings point up.
+        let p = |x: f64, y: f64, z: f64| Vec3::new(x, y, z);
+        let tent = [
+            face(
+                [p(0.0, 0.0, 0.0), p(0.0, 0.0, 1.0), p(1.0, 1.0, 0.0)],
+                Rgba8::WHITE,
+            ),
+            face(
+                [p(1.0, 1.0, 0.0), p(0.0, 0.0, 1.0), p(1.0, 1.0, 1.0)],
+                Rgba8::WHITE,
+            ),
+            face(
+                [p(1.0, 1.0, 0.0), p(1.0, 1.0, 1.0), p(2.0, 0.0, 0.0)],
+                Rgba8::WHITE,
+            ),
+            face(
+                [p(2.0, 0.0, 0.0), p(1.0, 1.0, 1.0), p(2.0, 0.0, 1.0)],
+                Rgba8::WHITE,
+            ),
+        ];
+        let distance = 0.5;
+        let mesh = offset_region(&tent, distance, TOLERANCE).unwrap();
+        let near = |a: Vec3, b: Vec3| (a - b).length() < 1.0e-9;
+        let half = std::f64::consts::FRAC_1_SQRT_2 * distance;
+        let ridge_top = p(1.0, 1.0 + distance * std::f64::consts::SQRT_2, 0.0);
+        let edge_top = p(-half, half, 0.0);
+        assert!(mesh.vertices.iter().any(|point| near(*point, ridge_top)));
+        assert!(mesh.vertices.iter().any(|point| near(*point, edge_top)));
+        // The ridge top sits exactly `distance` above both slope planes.
+        let left_normal = p(-1.0, 1.0, 0.0) * std::f64::consts::FRAC_1_SQRT_2;
+        let right_normal = p(1.0, 1.0, 0.0) * std::f64::consts::FRAC_1_SQRT_2;
+        let lifted = ridge_top - p(1.0, 1.0, 0.0);
+        assert!((lifted.dot(left_normal) - distance).abs() < 1.0e-9);
+        assert!((lifted.dot(right_normal) - distance).abs() < 1.0e-9);
+    }
+
+    #[test]
+    fn breakout_makes_one_closed_prism_per_face() {
+        let source = square(Rgba8::WHITE);
+        let mesh = breakout_faces(&source, 1.0, TOLERANCE).unwrap();
+        // Each triangle: 3 boundary edges * 2 side faces + 1 top = 7 triangles, 6 vertices.
+        assert_eq!(14, mesh.triangles.len());
+        assert_eq!(12, mesh.vertices.len());
+        assert_eq!(6, mesh.boundary_edges);
+        assert_eq!(
+            Err("Push/Pull requires selected faces."),
+            breakout_faces(&[], 1.0, TOLERANCE)
         );
     }
 }

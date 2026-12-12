@@ -599,7 +599,7 @@ class Exercise:
             before = self.rpc.status()
             self.picks(key, [(-4, 0, -4)])
             self.changed(before)
-        elif name == "push_pull":
+        elif name in ("push_pull", "extrude", "push_pull_breakout"):
             self.sources(kind="triangle")
             before = self.rpc.status()
             self.picks(key, [O, (0, 0, 3)])

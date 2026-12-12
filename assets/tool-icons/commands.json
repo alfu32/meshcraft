@@ -497,6 +497,10 @@
       "symbol": "double_line",
       "overlay": null
     },
+    "tool.builtin.extrude": {
+      "symbol": "extrude",
+      "overlay": "move"
+    },
     "tool.builtin.extrude_swipe": {
       "symbol": "sweep",
       "overlay": null
@@ -628,6 +632,10 @@
     "tool.builtin.push_pull": {
       "symbol": "extrude",
       "overlay": null
+    },
+    "tool.builtin.push_pull_breakout": {
+      "symbol": "extrude",
+      "overlay": "copy"
     },
     "tool.builtin.quad": {
       "symbol": "surface_rect",
