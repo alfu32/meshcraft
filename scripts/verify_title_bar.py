@@ -77,10 +77,13 @@ class Run:
         self.expect(f'{width}: title sits between the buttons and the search box',
                     title['x'] >= right and title['x'] + title['width'] <= cluster['x'],
                     f"title spans {title['x']} to {title['x'] + title['width']}")
-        self.expect(f'{width}: search box is right-aligned before the window controls',
-                    cluster['x'] + cluster['width'] <= width - 90
-                    and cluster['x'] + cluster['width'] >= width - 160,
+        coffee = controls['coffee/button']
+        self.expect(f'{width}: search box ends before the Buy Me a Coffee button (#33)',
+                    cluster['x'] + cluster['width'] <= coffee['x'],
                     f"search spans {cluster['x']} to {cluster['x'] + cluster['width']}")
+        self.expect(f'{width}: the Buy Me a Coffee button sits right before the window controls',
+                    width - 160 <= coffee['x'] + coffee['width'] <= width - 90,
+                    f"button spans {coffee['x']} to {coffee['x'] + coffee['width']}")
         self.expect(f'{width}: search box and its buttons are usable',
                     controls['search/box']['width'] >= 90
                     and controls['search/button']['width'] > 0
@@ -319,18 +322,18 @@ def main():
         run.home()
         run.recent()
         results.update(run.checks)
-    with desktop(args.binary.resolve(), work / 'title-bar-900', 120, True, size=(900, 600)) as (rpc, app, env):
+    with desktop(args.binary.resolve(), work / 'title-bar-900', 120, True, size=(960, 600)) as (rpc, app, env):
         run = Run(rpc, env, REFERENCE)
         run.c.cmd('file.open_sample', sample='residence')
         time.sleep(1)
         rpc.frame()
-        run.layout(900)
+        run.layout(960)
         run.window_shot('minimum-window')
         long_path = work / 'title-bar-a-project-with-a-rather-long-file-name-for-truncation.octd'
         run.c.cmd('file.save_as', path=str(long_path))
         time.sleep(1)
         run.checks = {k + ' (short title)': v for k, v in run.checks.items()}
-        run.layout(900)
+        run.layout(960)
         run.window_shot('minimum-window-long-path')
         results.update(run.checks)
     with desktop(args.binary.resolve(), work / 'title-bar-fresh', 120, True, size=(1880, 1060),

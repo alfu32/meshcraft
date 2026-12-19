@@ -190,6 +190,7 @@ Settings,About Meshcraft,help.about,help.about,read_only,desktop,registered,Sett
 Settings,Back,view.ortho.back,view.ortho.back,session_mutation,desktop,registered,Settings > Camera,,,View,,
 Settings,Bottom,view.ortho.bottom,view.ortho.bottom,session_mutation,desktop,registered,Settings > Camera,,,View,,
 Settings,Buttons,view.profile.buttons,view.profile.buttons,session_mutation,desktop,registered,Settings > Workspace Profiles,,,View,,
+Settings,Buy Me a Coffee,help.buy_me_a_coffee,help.buy_me_a_coffee,session_mutation,desktop,registered,Settings > Automation & Help,,,,,
 Settings,Desktop Menus,view.profile.menus,view.profile.menus,session_mutation,desktop,registered,Settings > Workspace Profiles,,,View,,
 Settings,Fit Model,view.frame_document,view.frame_document,session_mutation,desktop,registered,Settings > Camera,,,Camera,,
 Settings,Front,view.ortho.front,view.ortho.front,session_mutation,desktop,registered,Settings > Camera,,,View,,

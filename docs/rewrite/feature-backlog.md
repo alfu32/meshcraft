@@ -54,3 +54,34 @@ tool that grows every face radially around a cylinder axis; offsetting and
 breakout already give the outward result for the common cases, so it stays
 open for a follow-up.
 
+
+## #33 — Buy Me a Coffee button and QR code
+
+Source: [GitHub issue #33](https://github.com/alfu32/meshcraft/issues/33).
+Status: **Implemented in 0.63.0**.
+
+Add a "☕ Buy Me a Coffee" button to the native title bar. It is always visible,
+at the top-left area of the bar's right-hand cluster: right-aligned, immediately
+before the window minimise, restore and close buttons. Activating it opens a popup
+showing the project's donation QR code, plus a clickable link that opens
+`https://buymeacoffee.com/alfu32` in the system browser.
+
+Open points for the implementation: the QR image attached to the issue must be
+stored as a versioned asset under `assets/branding/` (not fetched at run time, and
+not under `target`), the link opens through the platform browser with no network
+access from the application itself, and the button must keep working in every
+title-bar layout (Linux X11/Wayland, Windows, macOS) without displacing the window
+controls. Acceptance: native screenshot of the button and the popup, plus a check
+that the popup and link are reachable from the command palette.
+
+Implementation: `apps/desktop/src/gpui_coffee.rs` draws the button (yellow, full label
+from 1280 px wide, a cup only below that) as the last title-bar child, so it sits right
+before the window controls, and the popup (QR from `assets/branding/buymeacoffee-qr.png`,
+embedded by `assets.rs`, plus a link that opens the page through GPUI). The command
+`help.buy_me_a_coffee` (optional boolean `open`) toggles it, so it is reachable from the
+palette, the Settings > Automation & Help menu and MCP. Escape, Close and a backdrop
+click dismiss it. The window now has a 960 px minimum width: the title bar needs about
+934 px for the tool buttons, a usable search box, the button and the window controls.
+Opening the browser is not exercised under Xvfb. For a Microsoft Store submission the
+external payment link must be declared as third-party payments in Partner Center.
+

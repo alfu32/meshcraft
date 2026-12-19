@@ -560,3 +560,4 @@ order|name|line|col|start_x|end_x|start_y|end_y|start_x_48|end_x_48|start_y_48|e
 559|material.apply_from_library|35|15|448|479|1088|1119|672|719|1632|1679|896|959|2176|2239
 560|tool.builtin.extrude|35|16|480|511|1088|1119|720|767|1632|1679|960|1023|2176|2239
 561|tool.builtin.push_pull_breakout|36|1|0|31|1120|1151|0|47|1680|1727|0|63|2240|2303
+562|help.buy_me_a_coffee|36|2|32|63|1120|1151|48|95|1680|1727|64|127|2240|2303

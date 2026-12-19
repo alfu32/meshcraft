@@ -26,6 +26,8 @@ mod annotations;
 mod architecture;
 #[path = "gpui_mcp.rs"]
 mod automation;
+#[path = "gpui_coffee.rs"]
+mod coffee;
 #[path = "gpui_files.rs"]
 mod files;
 #[path = "gpui_gpu_mesh.rs"]
@@ -3855,6 +3857,8 @@ impl Render for MeshcraftShell {
                     )
                     .child(title_search),
             )
+            // Right-aligned, immediately before the minimise/restore/close controls.
+            .child(coffee::button(self, window, cx))
             .on_close_window(move |_, _, cx| {
                 let _ = close_view.update(cx, |shell, cx| {
                     shell.dispatch("app.quit");
@@ -3921,6 +3925,15 @@ impl Render for MeshcraftShell {
                         materials::close(this, window, cx);
                         cx.stop_propagation();
                     }
+                    return;
+                }
+                if this.session.native_coffee_open() {
+                    if event.keystroke.key == "escape" {
+                        this.session.native_set_coffee_open(false);
+                        window.focus(&this.focus);
+                    }
+                    cx.stop_propagation();
+                    cx.notify();
                     return;
                 }
                 if this.command_palette_open {
@@ -4012,6 +4025,9 @@ impl Render for MeshcraftShell {
         if let Some(command_palette) = command_palette {
             root = root.child(command_palette);
         }
+        if let Some(coffee_popup) = coffee::overlay(self, cx) {
+            root = root.child(coffee_popup);
+        }
         if let Some(editor) = scripts::overlay(self, cx) {
             root = root.child(editor);
         }
@@ -4075,6 +4091,7 @@ pub fn run_native(
             let opened = cx.open_window(
                 WindowOptions {
                     window_bounds: Some(bounds),
+                    window_min_size: Some(size(px(coffee::MIN_WINDOW_WIDTH), px(540.))),
                     app_id: Some("meshcraft".into()),
                     titlebar: Some(gpui::TitlebarOptions {
                         title: Some(application_title(None).into()),

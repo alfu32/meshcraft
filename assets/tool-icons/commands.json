@@ -197,6 +197,10 @@
       "symbol": "help",
       "overlay": null
     },
+    "help.buy_me_a_coffee": {
+      "symbol": "coffee",
+      "overlay": null
+    },
     "hotspot.add": {
       "symbol": "hotspot",
       "overlay": "plus"

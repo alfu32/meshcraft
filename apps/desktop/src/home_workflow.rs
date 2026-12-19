@@ -150,6 +150,29 @@ impl MeshcraftApp {
         self.home_open = open;
     }
 
+    pub fn native_coffee_open(&self) -> bool {
+        self.coffee_open
+    }
+
+    pub fn native_set_coffee_open(&mut self, open: bool) {
+        self.coffee_open = open;
+    }
+
+    /// `help.buy_me_a_coffee`: shows or hides the donation popup; `open` forces a state.
+    pub(super) fn set_coffee_command(&mut self, payload: &CommandPayload) -> CommandResult {
+        let open = match payload.values.get("open") {
+            Some(value) => match value.as_bool() {
+                Some(open) => open,
+                None => return CommandResult::failed("open must be a boolean"),
+            },
+            None => !self.coffee_open,
+        };
+        self.coffee_open = open;
+        let mut result = CommandResult::completed();
+        result.outputs.insert("open".to_owned(), open.into());
+        result
+    }
+
     /// The authored viewpoint of a sample that was just opened.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn native_take_sample_camera(&mut self) -> Option<Value> {
@@ -366,6 +389,40 @@ mod tests {
             settings.validate().unwrap();
             assert!(!app.document_is_dirty(), "{id}: a new project starts clean");
         }
+    }
+
+    #[test]
+    fn buy_me_a_coffee_command_toggles_forces_and_rejects_bad_input() {
+        let mut app = super::super::tests::test_app();
+        assert!(!app.native_coffee_open());
+        assert_eq!(
+            Some(false),
+            app.native_command_state("help.buy_me_a_coffee").checked
+        );
+        let toggle = app.dispatch_command("help.buy_me_a_coffee", &CommandPayload::default());
+        assert!(toggle.accepted);
+        assert!(app.native_coffee_open());
+        assert_eq!(
+            Some(true),
+            app.native_command_state("help.buy_me_a_coffee").checked
+        );
+        app.dispatch_command("help.buy_me_a_coffee", &CommandPayload::default());
+        assert!(!app.native_coffee_open());
+        for open in [true, true, false] {
+            let payload = CommandPayload {
+                values: BTreeMap::from([("open".to_owned(), Value::from(open))]),
+                ..CommandPayload::default()
+            };
+            app.dispatch_command("help.buy_me_a_coffee", &payload);
+            assert_eq!(open, app.native_coffee_open());
+        }
+        let bad = CommandPayload {
+            values: BTreeMap::from([("open".to_owned(), Value::from("yes"))]),
+            ..CommandPayload::default()
+        };
+        let rejected = app.dispatch_command("help.buy_me_a_coffee", &bad);
+        assert!(!rejected.result.diagnostics.is_empty() || !rejected.accepted);
+        assert!(!app.native_coffee_open());
     }
 
     #[test]

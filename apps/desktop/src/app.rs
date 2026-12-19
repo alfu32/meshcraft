@@ -775,6 +775,7 @@ enum ShellAction {
     OpenProject,
     ShowRecentProjects,
     ShowHome,
+    ShowCoffee,
     OpenSample,
     CancelProjectLoad,
     SaveProject,
@@ -1342,6 +1343,14 @@ fn shell_commands() -> &'static CommandRegistry<ShellAction> {
                 ShellAction::ResetWorkspaceLayout,
             ),
             (
+                "help.buy_me_a_coffee",
+                "Help> Buy Me a Coffee",
+                "Help",
+                "donate support sponsor tip qr code coffee",
+                None,
+                ShellAction::ShowCoffee,
+            ),
+            (
                 "help.about",
                 "Help> About Meshcraft",
                 "Help",
@@ -1768,6 +1777,7 @@ fn action_kind(action: ShellAction) -> CommandKind {
         | ShellAction::PlaceGuide(_)
         | ShellAction::ShowRecentProjects
         | ShellAction::ShowHome
+        | ShellAction::ShowCoffee
         | ShellAction::OpenSample
         | ShellAction::ResetWorkspaceLayout
         | ShellAction::OpenPanel(_)
@@ -1926,6 +1936,7 @@ fn register_shell_command(
         | ShellAction::OpenProject
         | ShellAction::ShowRecentProjects
         | ShellAction::ShowHome
+        | ShellAction::ShowCoffee
         | ShellAction::OpenSample
         | ShellAction::CancelProjectLoad
         | ShellAction::SaveProject
@@ -2124,7 +2135,7 @@ fn command_parameters(id: &str) -> Vec<CommandParameter> {
         ],
         "file.open" | "file.save" | "file.save_as" => &[("path", CommandValueType::String)],
         "file.new" => &[("preset", CommandValueType::String)],
-        "file.home" => &[("open", CommandValueType::Boolean)],
+        "file.home" | "help.buy_me_a_coffee" => &[("open", CommandValueType::Boolean)],
         "file.open_sample" => &[("sample", CommandValueType::String)],
         _ => &[],
     };
@@ -2366,6 +2377,7 @@ pub struct MeshcraftApp {
     open_file_menu: bool,
     recent_projects_dialog_open: bool,
     home_open: bool,
+    coffee_open: bool,
     #[cfg(not(target_arch = "wasm32"))]
     sample_camera: Option<serde_json::Value>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -3517,6 +3529,7 @@ impl MeshcraftApp {
             open_file_menu: false,
             recent_projects_dialog_open: false,
             home_open: false,
+            coffee_open: false,
             #[cfg(not(target_arch = "wasm32"))]
             sample_camera: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -7609,6 +7622,7 @@ impl MeshcraftApp {
             ShellAction::Redo => self.redo_document(),
             ShellAction::NewDocument => return self.new_document_command(payload),
             ShellAction::ShowHome => return self.set_home_command(payload),
+            ShellAction::ShowCoffee => return self.set_coffee_command(payload),
             ShellAction::OpenSample => {
                 #[cfg(not(target_arch = "wasm32"))]
                 return self.open_sample_command(payload);
@@ -8388,6 +8402,12 @@ impl MeshcraftApp {
         if id == "file.home" {
             return CommandState {
                 checked: Some(self.home_open),
+                ..CommandState::default()
+            };
+        }
+        if id == "help.buy_me_a_coffee" {
+            return CommandState {
+                checked: Some(self.coffee_open),
                 ..CommandState::default()
             };
         }
@@ -13482,6 +13502,7 @@ mod tests {
             open_file_menu: false,
             recent_projects_dialog_open: false,
             home_open: false,
+            coffee_open: false,
             #[cfg(not(target_arch = "wasm32"))]
             sample_camera: None,
             #[cfg(not(target_arch = "wasm32"))]

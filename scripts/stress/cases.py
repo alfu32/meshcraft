@@ -94,6 +94,7 @@ SCENE_COMMANDS = {
 # Commands whose intended action is a UI/session transition, not a geometry operation.
 SESSION = {
     "file.home",
+    "help.buy_me_a_coffee",
     "file.open_sample",
     "file.open_recent",
     "help.about",
@@ -819,7 +820,7 @@ class Exercise:
         if key == "file.new":
             self.cmd(key, stage="commit_ms")
             return
-        if key == "file.home":
+        if key in ("file.home", "help.buy_me_a_coffee"):
             self.cmd(key, dict(open=True), "commit_ms")
             self.cmd(key, dict(open=False), "commit_ms")
             return

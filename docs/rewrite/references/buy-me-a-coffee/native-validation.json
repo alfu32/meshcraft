@@ -1,0 +1,33 @@
+{
+  "checks": {
+    "1880: button is measured and visible": true,
+    "1880: button is on the title bar": true,
+    "1880: button is right-aligned before the window controls": true,
+    "1880: popup is closed at start": true,
+    "1880: clicking the button opens the QR popup": true,
+    "1880: QR code is displayed large enough to scan": true,
+    "1880: page link is present in the popup": true,
+    "1880: Close dismisses the popup": true,
+    "1880: the command opens the popup": true,
+    "1880: Escape dismisses the popup": true,
+    "1880: the command can force the popup open": true,
+    "1880: the command can force the popup closed": true,
+    "960: button is measured and visible": true,
+    "960: button is on the title bar": true,
+    "960: button is right-aligned before the window controls": true,
+    "960: popup is closed at start": true,
+    "960: clicking the button opens the QR popup": true,
+    "960: QR code is displayed large enough to scan": true,
+    "960: page link is present in the popup": true,
+    "960: Close dismisses the popup": true,
+    "960: the command opens the popup": true,
+    "960: Escape dismisses the popup": true,
+    "960: the command can force the popup open": true,
+    "960: the command can force the popup closed": true
+  },
+  "platform": "Linux Xvfb/Mesa; actual GPUI app",
+  "notVerified": [
+    "opening the system browser from the link (no browser under Xvfb)",
+    "native Windows and macOS title bars"
+  ]
+}

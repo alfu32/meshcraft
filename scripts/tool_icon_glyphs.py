@@ -147,6 +147,7 @@ def symbols():
         mcp=rect(10,10,12,12,BLUE)+path('M16 2V10M2 16H10M22 16H30M16 22V30',GREEN)+''.join(circle(x,y,2,GREEN,GREEN) for x,y in [(16,2),(2,16),(30,16),(16,30)]),
         plugin=path('M4 5H12C9 0 23 0 20 5H28V13C21 10 21 23 28 20V28H20C23 21 9 21 12 28H4V20C11 23 11 10 4 13Z',GREEN),
         tutorial=path('M3 5H29V27H3ZM8 10L15 16L8 22M19 12H25M19 19H25',BLUE),
+        coffee=path('M5 12H23V21C23 25 20 28 16 28H12C8 28 5 25 5 21ZM23 14H26C29 14 29 20 25 20H23M9 5C9 7 12 7 12 9M15 4C15 6 18 6 18 8',ORANGE),
         help=circle(16,16,13,BLUE)+path('M12 10C12 4 24 6 21 13L16 17V20M16 25V25.2',WHITE),
         menus=rect(3,3,26,26,BLUE)+path('M3 10H29M8 7H10M15 7H17M22 7H24M5 12H17V26H5M8 16H14M8 21H14',WHITE),
         buttons=rect(3,3,26,26,BLUE)+''.join(rect(x,y,5,5,ORANGE) for x in [6,20] for y in [7,19]),
@@ -375,6 +376,7 @@ assign('hybrid','view.profile.hybrid view.panel.profile.toggle')
 assign('mcp','view.panel.mcp.toggle')
 assign('plugin','view.plugin_manager')
 assign('tutorial','view.panel.tutorials.toggle')
+assign('coffee','help.buy_me_a_coffee')
 assign('help','help.about view.help_about view.panel.help.toggle')
 assign('camera','view.capture_ui_minimal','hide')
 assign('camera','view.capture_ui_restore','show')

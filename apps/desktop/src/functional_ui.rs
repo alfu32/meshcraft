@@ -438,6 +438,7 @@ pub(crate) const SECTIONS: &[Section] = &[
             ("view.panel.mcp.toggle", "MCP Server"),
             ("view.plugin_manager", "Plugin Manager"),
             ("view.panel.tutorials.toggle", "Tutorials"),
+            ("help.buy_me_a_coffee", "Buy Me a Coffee"),
             ("help.about", "About Meshcraft"),
         ],
     },

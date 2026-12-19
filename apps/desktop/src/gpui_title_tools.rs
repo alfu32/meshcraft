@@ -31,7 +31,14 @@ pub(super) fn command_ids() -> Vec<&'static str> {
 
 /// Width of the search cluster: it gives way to the title, down to a usable minimum.
 fn search_width(window_width: f32) -> f32 {
-    (window_width * 0.18).clamp(150., 340.)
+    let base = (window_width * 0.18).clamp(150., 340.);
+    if super::coffee::compact(window_width) {
+        // Keep the box usable beside the compact Buy Me a Coffee button; the window's
+        // minimum width (`MIN_WINDOW_WIDTH`) guarantees the room for both.
+        base.max(162.)
+    } else {
+        base
+    }
 }
 
 /// Command search box with its search and list buttons, right-aligned on the title bar.
